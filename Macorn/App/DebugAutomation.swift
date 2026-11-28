@@ -449,8 +449,8 @@ enum DebugAutomation {
         case "maxstate":
             print("[debug] max=\(browser.isPreviewMaximized) listCollapsed=\(browser.isListCollapsed) button=\(browser.filePreview.isMaximizedAppearance) preview=\(Int(browser.filePreview.view.frame.width))/\(Int(browser.contentSplit.bounds.width)) panes=\(controller.panes.panes.map { Int($0.view.frame.width) }) sidebar=\((controller.window?.contentViewController as? NSSplitViewController)?.splitViewItems.first?.isCollapsed ?? false) first=\(controller.window?.firstResponder.map { String(describing: type(of: $0)) } ?? "-")")
         case "listcollapse":
-            // プレビューの左上の「一覧を畳む」を押したときと同じ
-            browser.filePreview.onCollapseList?()
+            // ツールバーの「一覧を畳む」を押したときと同じ
+            browser.toggleListCollapsed(nil)
         case "previewmax":
             // プレビューの「最大化」・畳んでいるときの「一覧を表示」を押したときと同じ
             browser.filePreview.onToggleMaximize?()

@@ -12,7 +12,6 @@ extension FileBrowserViewController: NSSplitViewDelegate {
             hideFilePreview()
         }
         filePreview.onToggleMaximize = { [weak self] in self?.togglePreviewMaximized(nil) }
-        filePreview.onCollapseList = { [weak self] in self?.setListCollapsed(true) }
         filePreview.onOpenInEditor = { url in EditorLauncher.open([url]) }
         filePreview.onOpenPreviewable = { [weak self] url in
             // プレビューの中のリンクから別の Markdown・HTML を開いたら、一覧もそのファイルの場所へ移る
@@ -41,6 +40,7 @@ extension FileBrowserViewController: NSSplitViewDelegate {
     func showFilePreview(_ url: URL) {
         filePreview.show(url)
         guard !isFilePreviewVisible else { return }
+        defer { view.window?.toolbar?.validateVisibleItems() }
         if filePreview.view.superview == nil { contentSplit.addArrangedSubview(filePreview.view) }
         filePreview.view.isHidden = false
         contentSplit.adjustSubviews()
@@ -60,6 +60,7 @@ extension FileBrowserViewController: NSSplitViewDelegate {
         contentSplit.removeArrangedSubview(filePreview.view)
         filePreview.view.removeFromSuperview()
         contentSplit.adjustSubviews()
+        view.window?.toolbar?.validateVisibleItems()
     }
 
     /// ⌥⌘P: プレビュー（Markdown・HTML）を使うかどうか
@@ -83,6 +84,18 @@ extension FileBrowserViewController: NSSplitViewDelegate {
         } else {
             guard isFilePreviewVisible else { NSSound.beep(); return }
             setPreviewMaximized(true)
+        }
+    }
+
+    /// ウィンドウのツールバーの「一覧を畳む」: この画面のファイルの一覧を畳む・広げる（プレビューを出しているときだけ）。
+    /// 最大化して畳んでいたときは、最大化も元に戻す
+    @objc func toggleListCollapsed(_ sender: Any?) {
+        if isListCollapsed {
+            setPreviewMaximized(false)
+            setListCollapsed(false)
+        } else {
+            guard isFilePreviewVisible else { NSSound.beep(); return }
+            setListCollapsed(true)
         }
     }
 
@@ -116,6 +129,8 @@ extension FileBrowserViewController: NSSplitViewDelegate {
         }
         if !collapsed { view.window?.makeFirstResponder(outlineView) }
         filePreview.setMaximized(collapsed)
+        // ツールバーの「一覧を畳む」の見た目を合わせる
+        view.window?.toolbar?.validateVisibleItems()
     }
 
     // MARK: - プレビューの拡大・縮小（⌘+ ⌘− ⌘0）

@@ -26,6 +26,8 @@ extension NSToolbarItem.Identifier {
     static let parent = NSToolbarItem.Identifier("macorn.parent")
     static let split = NSToolbarItem.Identifier("macorn.split")
     static let terminal = NSToolbarItem.Identifier("macorn.terminal")
+    static let hiddenFiles = NSToolbarItem.Identifier("macorn.hiddenFiles")
+    static let fileList = NSToolbarItem.Identifier("macorn.fileList")
 }
 
 /// 1つのウィンドウ。サイドバーと、タブを持つ画面をいくつか並べる。
@@ -115,6 +117,10 @@ final class BrowserWindowController: NSWindowController {
         workspace.terminal.folderProvider = { [weak self] in
             guard let url = self?.browser.state.currentURL, url.isFileURL else { return FileManager.default.homeDirectoryForCurrentUser }
             return url
+        }
+        // 隠しファイルの表示は全ウィンドウで共通なので、ほかのウィンドウ・メニュー・⇧⌘. で変わってもボタンの見た目を合わせる
+        NotificationCenter.default.addObserver(forName: .macornDisplayPreferencesChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.window?.toolbar?.validateVisibleItems() }
         }
     }
 
@@ -271,6 +277,10 @@ final class BrowserWindowController: NSWindowController {
     // MARK: 複数画面（要件 4章）
 
     @objc func toggleSplit(_ sender: Any?) { panes.toggleSplit() }
+    /// ツールバーのボタン: 隠しファイル（. で始まるものなど）の表示を切り替える（全ウィンドウに効く。⇧⌘. と同じ）
+    @objc func toggleHiddenFilesFromToolbar(_ sender: Any?) { Preferences.showHiddenFiles.toggle() }
+    /// ツールバーのボタン: 操作対象の画面のファイルの一覧を畳む・広げる（プレビューを出しているときだけ押せる）
+    @objc func toggleFileList(_ sender: Any?) { browser.toggleListCollapsed(sender) }
     @objc func splitRight(_ sender: Any?) { panes.split(.right, focusNew: true) }
     @objc func splitDown(_ sender: Any?) { panes.split(.down, focusNew: true) }
     @objc func closePane(_ sender: Any?) { panes.closeActivePane() }
@@ -326,6 +336,8 @@ final class BrowserWindowController: NSWindowController {
             panes.activeTabCount > 1
         case #selector(splitRight(_:)), #selector(splitDown(_:)):
             panes.canSplit
+        case #selector(toggleFileList(_:)):
+            browser.isFilePreviewVisible || browser.isListCollapsed
         default: true
         }
     }
@@ -362,6 +374,18 @@ extension BrowserWindowController: NSMenuItemValidation, NSToolbarItemValidation
             let visible = workspace.isTerminalVisible
             item.image = NSImage(systemSymbolName: visible ? "terminal.fill" : "terminal", accessibilityDescription: "ターミナル")
             item.toolTip = visible ? "ターミナルを隠す（⌃`）" : "ターミナルを出す（⌃`）。置き場所は「表示」メニューの「ターミナルの位置」"
+        }
+        if item.itemIdentifier == .fileList {
+            // 一覧を出しているときは塗りつぶしのアイコンにする（ほかのボタンと同じく、出しているものは塗りつぶし）
+            let collapsed = browser.isListCollapsed
+            item.image = NSImage(systemSymbolName: Self.fileListSymbol(collapsed: collapsed), accessibilityDescription: "ファイルの一覧")
+            item.toolTip = Self.fileListTip(collapsed: collapsed, previewVisible: browser.isFilePreviewVisible)
+        }
+        if item.itemIdentifier == .hiddenFiles {
+            // 出しているときは塗りつぶしのアイコンにする（ターミナルのボタンと同じ）
+            let shown = Preferences.showHiddenFiles
+            item.image = NSImage(systemSymbolName: Self.hiddenFilesSymbol(shown: shown), accessibilityDescription: "隠しファイル")
+            item.toolTip = Self.hiddenFilesTip(shown: shown)
         }
         if item.itemIdentifier == .split {
             item.toolTip = panes.isSplit ? "1画面に戻す。操作中の画面だけを残す（⌘\\）" : "画面を左右2つに分ける（⌘\\）。さらに分けるには「表示」メニューの「右に分ける」「下に分ける」"
@@ -412,7 +436,7 @@ extension BrowserWindowController: NSWindowDelegate {
 
 extension BrowserWindowController: NSToolbarDelegate {
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, .back, .forward, .parent, .flexibleSpace, .split, .terminal]
+        [.toggleSidebar, .sidebarTrackingSeparator, .back, .forward, .parent, .flexibleSpace, .fileList, .hiddenFiles, .split, .terminal]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -433,11 +457,28 @@ extension BrowserWindowController: NSToolbarDelegate {
             makeItem(itemIdentifier, label: "親フォルダ", tip: "1つ上のフォルダへ移動（⌘↑）", symbol: "arrow.up", action: #selector(goToParent(_:)))
         case .terminal:
             makeItem(itemIdentifier, label: "ターミナル", tip: "ターミナルを出す（⌃`）", symbol: "terminal", action: #selector(toggleTerminalPanel(_:)))
+        case .fileList:
+            makeItem(itemIdentifier, label: "ファイルの一覧", tip: Self.fileListTip(collapsed: false, previewVisible: false), symbol: Self.fileListSymbol(collapsed: false), action: #selector(toggleFileList(_:)))
+        case .hiddenFiles:
+            makeItem(itemIdentifier, label: "隠しファイル", tip: Self.hiddenFilesTip(shown: Preferences.showHiddenFiles), symbol: Self.hiddenFilesSymbol(shown: Preferences.showHiddenFiles), action: #selector(toggleHiddenFilesFromToolbar(_:)))
         case .split:
             makeItem(itemIdentifier, label: "2画面表示", tip: "画面を左右2つに分ける（⌘\\）", symbol: "rectangle.split.2x1", action: #selector(toggleSplit(_:)))
         default:
             nil
         }
+    }
+
+    static func fileListSymbol(collapsed: Bool) -> String { collapsed ? "list.bullet.rectangle" : "list.bullet.rectangle.fill" }
+
+    static func fileListTip(collapsed: Bool, previewVisible: Bool) -> String {
+        if collapsed { return "畳んだファイルの一覧を表示する" }
+        return previewVisible ? "ファイルの一覧を畳んで、プレビューを広げる（もう一度押すと戻す）" : "ファイルの一覧を畳む（ファイルを選んでプレビューを出しているときに使えます）"
+    }
+
+    static func hiddenFilesSymbol(shown: Bool) -> String { shown ? "eye.fill" : "eye.slash" }
+
+    static func hiddenFilesTip(shown: Bool) -> String {
+        shown ? "隠しファイルを表示中。押すと隠す（⇧⌘.）" : "隠しファイル（. で始まるファイル・フォルダなど）を表示する（⇧⌘.）"
     }
 
     /// label はメニュー（ツールバーがはみ出したとき）や読み上げに使う短い名前、tip はカーソルを乗せたときの説明
