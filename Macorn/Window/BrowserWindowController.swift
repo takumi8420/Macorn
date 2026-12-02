@@ -94,7 +94,7 @@ final class BrowserWindowController: NSWindowController {
 
         let splitViewController = BrowserSplitViewController()
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
-        sidebarItem.minimumThickness = 160
+        sidebarItem.minimumThickness = 200
         sidebarItem.maximumThickness = 320
         sidebarItem.canCollapse = true
         let contentItem = NSSplitViewItem(viewController: workspace)
@@ -376,7 +376,8 @@ extension BrowserWindowController: NSMenuItemValidation, NSToolbarItemValidation
             item.toolTip = visible ? "ターミナルを隠す（⌃`）" : "ターミナルを出す（⌃`）。置き場所は「表示」メニューの「ターミナルの位置」"
         }
         if item.itemIdentifier == .fileList {
-            // 一覧を出しているときは塗りつぶしのアイコンにする（ほかのボタンと同じく、出しているものは塗りつぶし）
+            // 左上のサイドバーのボタンの隣に置く「二つ目のサイドバー」のボタン。
+            // 隣のサイドバーのボタンにそろえ、形は畳んでいても同じにして、説明（tip）で今の状態を伝える
             let collapsed = browser.isListCollapsed
             item.image = NSImage(systemSymbolName: Self.fileListSymbol(collapsed: collapsed), accessibilityDescription: "ファイルの一覧")
             item.toolTip = Self.fileListTip(collapsed: collapsed, previewVisible: browser.isFilePreviewVisible)
@@ -436,7 +437,7 @@ extension BrowserWindowController: NSWindowDelegate {
 
 extension BrowserWindowController: NSToolbarDelegate {
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, .back, .forward, .parent, .flexibleSpace, .fileList, .hiddenFiles, .split, .terminal]
+        [.toggleSidebar, .fileList, .sidebarTrackingSeparator, .back, .forward, .parent, .flexibleSpace, .hiddenFiles, .split, .terminal]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -468,7 +469,8 @@ extension BrowserWindowController: NSToolbarDelegate {
         }
     }
 
-    static func fileListSymbol(collapsed: Bool) -> String { collapsed ? "list.bullet.rectangle" : "list.bullet.rectangle.fill" }
+    /// 左のサイドバーのボタン（sidebar.left）と並べたとき、一覧のサイドバーだと分かる形
+    static func fileListSymbol(collapsed: Bool) -> String { "sidebar.squares.left" }
 
     static func fileListTip(collapsed: Bool, previewVisible: Bool) -> String {
         if collapsed { return "畳んだファイルの一覧を表示する" }
