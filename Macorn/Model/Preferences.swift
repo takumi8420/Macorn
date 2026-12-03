@@ -28,6 +28,14 @@ enum Preferences {
         static let terminalPosition = "terminalPosition"
         static let filterIncludesSubfolders = "filterIncludesSubfolders"
         static let alwaysShowFilterBar = "alwaysShowFilterBar"
+        static let fileListColumnWidths = "fileListColumnWidths"
+    }
+
+    /// 一覧の列（名前以外）のうち、利用者が見出しの境目で幅を決めた列とその幅。
+    /// 載っていない列は既定の幅を使う。ウィンドウの幅を変えて一時的に縮めた幅はここに書かない
+    static var fileListColumnWidths: [String: Double] {
+        get { defaults.dictionary(forKey: Key.fileListColumnWidths) as? [String: Double] ?? [:] }
+        set { defaults.set(newValue, forKey: Key.fileListColumnWidths) }
     }
 
     /// 絞り込みの欄を、使っていないときも一覧の上に出しておく（要件 S-04）。初めはオン

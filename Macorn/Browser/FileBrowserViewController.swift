@@ -309,20 +309,52 @@ final class FileBrowserViewController: NSViewController {
     }
 
     @objc private func columnDidResize(_ notification: Notification) {
-        // 名前以外の列の幅を変えたら、それを好みの幅として覚え、名前の列で残りを埋める
-        guard !isFittingColumns, let column = notification.userInfo?["NSTableColumn"] as? NSTableColumn,
-              column.identifier != FileColumn.name.identifier else { return }
-        Self.preferredColumnWidths[column.identifier.rawValue] = column.width
+        // 利用者が見出しの境目をドラッグした幅を覚え、ウィンドウの幅を変えても保つ（アプリ全体で共有し、終えても残す）。
+        // 名前の列は「残りの幅をすべて使う」列なので、その幅の変化は右隣の列の幅として覚える
+        guard !isFittingColumns, let column = notification.userInfo?["NSTableColumn"] as? NSTableColumn else { return }
+        var widths = Preferences.fileListColumnWidths
+        if column.identifier == FileColumn.name.identifier {
+            let oldWidth = (notification.userInfo?["NSOldWidth"] as? CGFloat) ?? column.width
+            let visible = outlineView.tableColumns.filter { !$0.isHidden }
+            guard let index = visible.firstIndex(where: { $0 === column }) else { return }
+            let right = Array(visible[(index + 1)...])
+            let current = right.map { CGFloat(widths[$0.identifier.rawValue] ?? Double($0.width)) }
+            let floors = right.map { FileColumn(rawValue: $0.identifier.rawValue)?.compactWidth ?? $0.minWidth }
+            // 右の列は、見えている幅ごと覚える（名前の列を狭めたのに、既定の幅の列が名前のために縮み直して元に戻るのを防ぐ）
+            let resized = Self.widthsAfterNameResize(delta: column.width - oldWidth, rightWidths: current, floors: floors)
+            for (target, width) in zip(right, resized) {
+                widths[target.identifier.rawValue] = Double(width)
+            }
+        } else {
+            widths[column.identifier.rawValue] = Double(column.width)
+        }
+        Preferences.fileListColumnWidths = widths
         fitNameColumn()
     }
 
-    /// 名前以外の列の、利用者が決めた幅（画面が狭いあいだ縮めても、広がれば戻す。アプリ全体で共有）
-    private static var preferredColumnWidths: [String: CGFloat] = [:]
-    /// 列の幅を合わせている最中（そのあいだの幅の変化は、好みの幅として覚えない）
+    /// 名前の列を delta だけ広げた・狭めたとき、その右の列の幅をどう変えるか。
+    /// 広げたぶんは右の列から順に（縮められる下限まで）もらい、狭めたぶんはすぐ右の列に渡す
+    nonisolated static func widthsAfterNameResize(delta: CGFloat, rightWidths: [CGFloat], floors: [CGFloat]) -> [CGFloat] {
+        var widths = rightWidths
+        guard !widths.isEmpty, delta != 0 else { return widths }
+        if delta < 0 {
+            widths[0] += -delta
+            return widths
+        }
+        var rest = delta
+        for index in widths.indices where rest > 0 {
+            let take = min(rest, max(0, widths[index] - floors[index]))
+            widths[index] -= take
+            rest -= take
+        }
+        return widths
+    }
+
+    /// 列の幅を合わせている最中（そのあいだの幅の変化は、利用者が決めた幅として覚えない）
     private var isFittingColumns = false
 
-    /// 名前の列の幅を「一覧の幅 − ほかの列の幅」にする。
-    /// 画面が狭く名前の列が細くなりすぎるときは、ほかの列を同じ割合で縮めて、名前が読める幅を残す
+    /// 名前の列の幅を「一覧の幅 − ほかの列の幅」にする。ほかの列は、利用者が決めた幅（なければ既定の幅）にする。
+    /// 画面が狭く名前の列が細くなりすぎるときだけ、ほかの列を縮めて名前が読める幅を残す
     func fitNameColumn() {
         guard !isFittingColumns, let name = outlineView.tableColumn(withIdentifier: FileColumn.name.identifier) else { return }
         let visible = outlineView.tableColumns.filter { !$0.isHidden }
@@ -335,23 +367,45 @@ final class FileBrowserViewController: NSViewController {
         guard available > 0 else { return }
         isFittingColumns = true
         defer { isFittingColumns = false }
-        let preferred = others.map { column in
-            Self.preferredColumnWidths[column.identifier.rawValue] ?? {
-                Self.preferredColumnWidths[column.identifier.rawValue] = column.width
-                return column.width
-            }()
+        let saved = Preferences.fileListColumnWidths
+        let specs = others.map { column -> FittedColumn in
+            let kind = FileColumn(rawValue: column.identifier.rawValue)
+            let userWidth = saved[column.identifier.rawValue].map { CGFloat($0) }
+            return FittedColumn(width: userWidth ?? kind?.defaultWidth ?? column.width,
+                                floor: kind?.compactWidth ?? column.minWidth,
+                                isUserSized: userWidth != nil)
         }
-        let nameFloor = min(320, max(name.minWidth, available * 0.5))
-        let room = available - spacing - nameFloor
-        let total = preferred.reduce(0, +)
-        let scale = total > room && total > 0 ? max(room, 0) / total : 1
-        for (column, width) in zip(others, preferred) {
-            let fitted = max(FileColumn(rawValue: column.identifier.rawValue)?.compactWidth ?? column.minWidth,
-                             min(width, floor(width * scale)))
-            if abs(column.width - fitted) > 0.5 { column.width = fitted }
-        }
+        let fitted = Self.fittedWidths(specs, available: available - spacing, nameMinWidth: name.minWidth)
+        for (column, width) in zip(others, fitted) where abs(column.width - width) > 0.5 { column.width = width }
         let width = max(name.minWidth, floor(available - others.reduce(0) { $0 + $1.width } - spacing))
         if abs(name.width - width) > 0.5 { name.width = width }
+    }
+
+    struct FittedColumn {
+        var width: CGFloat
+        var floor: CGFloat
+        var isUserSized: Bool
+    }
+
+    /// 名前以外の列の幅を決める（available は列の間隔を除いた一覧の幅）。
+    /// 既定の幅の列は、名前の列に一覧の半分（320 まで）を残すように縮める。
+    /// 利用者が決めた幅の列は、名前の列が最小の幅を下回るときだけ縮める（ウィンドウの幅を変えても勝手に戻さない）
+    nonisolated static func fittedWidths(_ columns: [FittedColumn], available: CGFloat, nameMinWidth: CGFloat) -> [CGFloat] {
+        let nameFloor = min(320, max(nameMinWidth, available * 0.5))
+        let userTotal = columns.filter(\.isUserSized).reduce(0) { $0 + $1.width }
+        let defaultTotal = columns.filter { !$0.isUserSized }.reduce(0) { $0 + $1.width }
+        let defaultScale = defaultTotal > 0 ? min(1, max(0, available - nameFloor - userTotal) / defaultTotal) : 1
+        var widths = columns.map { column in
+            column.isUserSized ? column.width : max(column.floor, min(column.width, (column.width * defaultScale).rounded(.down)))
+        }
+        let fittedDefaults = zip(columns, widths).filter { !$0.0.isUserSized }.reduce(0) { $0 + $1.1 }
+        if userTotal > 0, userTotal + fittedDefaults > available - nameMinWidth {
+            let userScale = max(0, available - nameMinWidth - fittedDefaults) / userTotal
+            widths = zip(columns, widths).map { column, width in
+                column.isUserSized ? max(column.floor, (column.width * userScale).rounded(.down)) : width
+            }
+        }
+        return widths
     }
 
     private var pathBarActions: PathBarActions {

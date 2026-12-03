@@ -651,6 +651,17 @@ enum DebugAutomation {
                 let outline = pane.outlineView
                 print("[debug] columns \(outline.tableColumns.map { "\($0.identifier.rawValue)=\(Int($0.width))\($0.isHidden ? "(hidden)" : "")" }) outline=\(Int(outline.frame.width)) clip=\(Int(outline.enclosingScrollView?.contentView.bounds.width ?? 0))")
             }
+        case "colwidth":
+            // colwidth:dateModified=200 ― 列の幅を、利用者が見出しの境目をドラッグしたときと同じように変える
+            let parts = argument.split(separator: "=")
+            if parts.count == 2, let width = Double(parts[1]),
+               let column = browser.outlineView.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(String(parts[0]))) {
+                let oldWidth = column.width
+                column.width = width
+                // コードで幅を変えても知らせは出ないので、ドラッグしたときと同じ知らせを出す
+                NotificationCenter.default.post(name: NSTableView.columnDidResizeNotification, object: browser.outlineView,
+                                                userInfo: ["NSTableColumn": column, "NSOldWidth": oldWidth])
+            }
         case "split":
             // 操作対象の画面を分ける（right / down）
             controller.panes.split(argument == "down" ? .down : .right, focusNew: true)
