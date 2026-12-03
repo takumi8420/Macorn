@@ -9,7 +9,7 @@ struct PathBarActions {
     var endEditing: () -> Void
     /// パスの直接入力を始める（1回のクリック・⌘L）
     var beginEditing: () -> Void
-    /// 表示中のフォルダのパスをコピーする（パスのすぐ右のボタン）。コピーできたら true
+    /// パスバーに出しているパス（選んだ項目があればその項目、ほかは表示中のフォルダ）をコピーする（パスのすぐ右のボタン）。コピーできたら true
     var copyCurrentPath: () -> Bool
     /// 画面を分けているとき、この画面を閉じる（パスバーの右端の「×」）
     var closePane: () -> Void
@@ -17,6 +17,8 @@ struct PathBarActions {
     var newFolder: () -> Void = {}
     var newFile: () -> Void = {}
     var toggleFavorite: () -> Void = {}
+    /// パスバーの、表示中のフォルダより先（選んだ項目まで）の階層を押したとき、一覧でその項目を選ぶ
+    var reveal: (URL) -> Void = { _ in }
 }
 
 /// パンくずリスト（要件 N-06）と、パスの直接入力欄（要件 N-07）。
@@ -144,7 +146,8 @@ struct PathBarView: View {
                 // コピーのボタンは、パスの末尾（今いるフォルダ）のすぐ右に置く
                 HStack(spacing: 6) {
                     breadcrumbRow
-                    CopyPathButton(path: state.currentURL.path, copy: actions.copyCurrentPath)
+                    let shown = Self.displayedURL(current: state.currentURL, selected: state.selectedURL)
+                    CopyPathButton(path: shown.path, isFolder: shown == state.currentURL, copy: actions.copyCurrentPath)
                 }
                 // 短いパスは左寄せ、長いパスは末尾（今いるフォルダ）とコピーのボタンが見えるようにする
                 .frame(minWidth: geometry.size.width, minHeight: geometry.size.height, alignment: .leading)
@@ -157,7 +160,9 @@ struct PathBarView: View {
 
     private var breadcrumbRow: some View {
             HStack(spacing: 2) {
-                let components = Self.components(of: state.currentURL)
+                // 一覧で1つ選んでいれば、表示中のフォルダの先に、選んだ項目までを続けて出す
+                let currentPath = state.currentURL.standardizedFileURL.path
+                let components = Self.components(of: Self.displayedURL(current: state.currentURL, selected: state.selectedURL))
                 ForEach(Array(components.enumerated()), id: \.element.path) { index, url in
                     if index > 0 {
                         Image(systemName: "chevron.right")
@@ -166,13 +171,26 @@ struct PathBarView: View {
                     }
                     BreadcrumbButton(
                         url: url,
-                        isCurrent: index == components.count - 1,
+                        isCurrent: url.path == currentPath,
+                        isBeyondCurrent: url.path.count > currentPath.count,
                         navigate: actions.navigate,
-                        beginEditing: startEditing
+                        beginEditing: startEditing,
+                        reveal: actions.reveal
                     )
                 }
             }
             .padding(.vertical, 2)
+    }
+
+    /// パスバーに出す末尾の項目。一覧で1つ選んでいて、それが表示中のフォルダの中（開いた子フォルダの中も含む）
+    /// にあればその項目、ほかは表示中のフォルダ
+    static func displayedURL(current: URL, selected: URL?) -> URL {
+        guard current.isFileURL, let selected, selected.isFileURL else { return current }
+        let base = current.standardizedFileURL.path
+        let path = selected.standardizedFileURL.path
+        let prefix = base == "/" ? "/" : base + "/"
+        guard path.hasPrefix(prefix), path.count > prefix.count else { return current }
+        return selected.standardizedFileURL
     }
 
     /// ルートから表示中フォルダまでの各階層。
@@ -192,6 +210,8 @@ struct PathBarView: View {
 private struct CopyPathButton: View {
     /// コピーされるパス（説明に出す）
     let path: String
+    /// コピーするのが表示中のフォルダか（ほかは一覧で選んだ項目）
+    let isFolder: Bool
     let copy: () -> Bool
     @State private var copied = false
     @State private var isHovering = false
@@ -214,7 +234,7 @@ private struct CopyPathButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
-        .help(copied ? "コピーしました" : "表示中のフォルダのパスをコピー\n\(path)")
+        .help(copied ? "コピーしました" : "\(isFolder ? "表示中のフォルダ" : "選んだ項目")のパスをコピー\n\(path)")
     }
 }
 
@@ -313,15 +333,19 @@ private struct ClosePaneButton: View {
 private struct BreadcrumbButton: View {
     let url: URL
     let isCurrent: Bool
+    /// 表示中のフォルダより先（一覧で選んだ項目と、そこまでの開いた子フォルダ）か。うすい色で出す
+    let isBeyondCurrent: Bool
     let navigate: (URL) -> Void
-    /// 今いるフォルダ（いちばん右）をクリックしたら、移動の代わりにパスの入力にする
+    /// 今いるフォルダをクリックしたら、移動の代わりにパスの入力にする
     let beginEditing: () -> Void
+    /// 表示中のフォルダより先の階層をクリックしたら、移動せずに一覧でその項目を選ぶ
+    let reveal: (URL) -> Void
 
     @State private var isHovering = false
 
     var body: some View {
         Button {
-            if isCurrent { beginEditing() } else { navigate(url) }
+            if isCurrent { beginEditing() } else if isBeyondCurrent { reveal(url) } else { navigate(url) }
         } label: {
             HStack(spacing: 4) {
                 Image(nsImage: Self.icon(for: url))
@@ -329,6 +353,8 @@ private struct BreadcrumbButton: View {
                     .frame(width: 14, height: 14)
                 Text(Self.name(for: url))
                     .fontWeight(isCurrent ? .semibold : .regular)
+                    // 色は親（操作対象でない画面では一段落とす）に任せ、濃さだけ下げる
+                    .opacity(isBeyondCurrent ? 0.65 : 1)
                     .lineLimit(1)
             }
             .padding(.horizontal, 5)
@@ -343,7 +369,9 @@ private struct BreadcrumbButton: View {
         .contextMenu {
             SiblingFolderMenu(url: url, navigate: navigate)
         }
-        .help(isCurrent ? "クリックでパスを入力（⌘L）" : "\(url.path) へ移動（右クリックで同じ階層のフォルダ）")
+        .help(isCurrent ? "クリックでパスを入力（⌘L）"
+              : isBeyondCurrent ? "\(url.path)（クリックで一覧のこの項目を選ぶ）"
+              : "\(url.path) へ移動（右クリックで同じ階層のフォルダ）")
     }
 
     static func name(for url: URL) -> String {

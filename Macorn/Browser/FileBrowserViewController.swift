@@ -422,8 +422,11 @@ final class FileBrowserViewController: NSViewController {
             endEditing: { [weak self] in self?.focusList() },
             beginEditing: { [weak self] in self?.beginEditingPath() },
             copyCurrentPath: { [weak self] in
-                guard let self, state.currentURL.isFileURL else { return false }
-                return PathCopier.copy([state.currentURL], style: .full)
+                // パスバーに選んだ項目まで出しているときは、その項目のパスをコピーする
+                guard let self else { return false }
+                let url = PathBarView.displayedURL(current: state.currentURL, selected: state.selectedURL)
+                guard url.isFileURL else { return false }
+                return PathCopier.copy([url], style: .full)
             },
             closePane: { [weak self] in self?.onClosePane?() },
             newFolder: { [weak self] in
@@ -439,6 +442,12 @@ final class FileBrowserViewController: NSViewController {
                 guard let self, let window = view.window else { return }
                 onActivate?()
                 ActionRouter.send(#selector(BrowserWindowController.toggleFavoriteFolder(_:)), in: window)
+            },
+            reveal: { [weak self] url in
+                guard let self else { return }
+                onActivate?()
+                select([url])
+                focusList()
             }
         )
     }
@@ -463,6 +472,7 @@ final class FileBrowserViewController: NSViewController {
         renamingNode = nil
         state.itemCount = 0
         state.selectedCount = 0
+        state.selectedURL = nil
         state.isEditingPath = false
         FolderSizeService.shared.cancel(owner: self)
         if state.isFiltering { endFilter(clear: true, focus: false) }
@@ -655,7 +665,7 @@ final class FileBrowserViewController: NSViewController {
                 setError(Self.paneError(for: error, url: node.url))
             }
         }
-        state.selectedCount = outlineView.selectedRowIndexes.count
+        updateSelectionState()
         applyPendingSelection()
     }
 
@@ -920,9 +930,17 @@ extension FileBrowserViewController: NSOutlineViewDelegate {
     }
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
-        state.selectedCount = outlineView.selectedRowIndexes.count
+        updateSelectionState()
         updatePreviewPanel()
         updateFilePreview()
+    }
+
+    /// 選んでいる数と、1つだけ選んでいるときのその項目（パスバーの末尾に出す）を画面の状態へ写す
+    func updateSelectionState() {
+        let rows = outlineView.selectedRowIndexes
+        state.selectedCount = rows.count
+        let url = rows.count == 1 ? (outlineView.item(atRow: rows.first!) as? FileNode)?.url : nil
+        if state.selectedURL != url { state.selectedURL = url }
     }
 
     /// 選択中の行を、テーマのアクセントカラーで塗る

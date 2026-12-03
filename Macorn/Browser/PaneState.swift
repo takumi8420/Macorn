@@ -13,6 +13,9 @@ final class PaneState {
     var history: NavigationHistory
     var itemCount = 0
     var selectedCount = 0
+    /// 一覧で1つだけ選んでいる項目（パスバーの末尾に、表示中のフォルダからの続きとして出す）。
+    /// 選んでいない・2つ以上選んでいるときは nil
+    var selectedURL: URL?
     var availableCapacity: Int64?
     var isLoading = false
     var isEditingPath = false
