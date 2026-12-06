@@ -309,21 +309,24 @@ final class FileBrowserViewController: NSViewController {
     }
 
     @objc private func columnDidResize(_ notification: Notification) {
-        // 利用者が見出しの境目をドラッグした幅を覚え、ウィンドウの幅を変えても保つ（アプリ全体で共有し、終えても残す）。
-        // 名前の列は「残りの幅をすべて使う」列なので、その幅の変化は右隣の列の幅として覚える
+        // 利用者が見出しの境目をドラッグした幅を覚え、ウィンドウやプレビューの幅を変えても保つ（アプリ全体で共有し、終えても残す）
         guard !isFittingColumns, let column = notification.userInfo?["NSTableColumn"] as? NSTableColumn else { return }
         var widths = Preferences.fileListColumnWidths
         if column.identifier == FileColumn.name.identifier {
-            let oldWidth = (notification.userInfo?["NSOldWidth"] as? CGFloat) ?? column.width
+            // 名前の列は、決めた幅を「これより細くしない幅」として覚える（一覧に余りがあれば、それより広く使う）
+            widths[column.identifier.rawValue] = Double(column.width)
+            // 残りを埋めていた幅より狭めたときは、空いたぶんをすぐ右の列に渡して覚える（狭めたのに、残りを埋めて元へ戻るのを防ぐ）
             let visible = outlineView.tableColumns.filter { !$0.isHidden }
-            guard let index = visible.firstIndex(where: { $0 === column }) else { return }
-            let right = Array(visible[(index + 1)...])
-            let current = right.map { CGFloat(widths[$0.identifier.rawValue] ?? Double($0.width)) }
-            let floors = right.map { FileColumn(rawValue: $0.identifier.rawValue)?.compactWidth ?? $0.minWidth }
-            // 右の列は、見えている幅ごと覚える（名前の列を狭めたのに、既定の幅の列が名前のために縮み直して元に戻るのを防ぐ）
-            let resized = Self.widthsAfterNameResize(delta: column.width - oldWidth, rightWidths: current, floors: floors)
-            for (target, width) in zip(right, resized) {
-                widths[target.identifier.rawValue] = Double(width)
+            if let index = visible.firstIndex(where: { $0 === column }), index + 1 < visible.count {
+                let oldWidth = (notification.userInfo?["NSOldWidth"] as? CGFloat) ?? column.width
+                let others = visible.filter { $0 !== column }.reduce(0) { $0 + $1.width }
+                let spacing = outlineView.intercellSpacing.width * CGFloat(visible.count)
+                let fill = listAvailableWidth - others - spacing
+                let freed = Self.widthFreedByNarrowingName(newWidth: column.width, oldWidth: oldWidth, fillWidth: fill)
+                if freed > 0 {
+                    let right = visible[index + 1]
+                    widths[right.identifier.rawValue] = Double(right.width + freed)
+                }
             }
         } else {
             widths[column.identifier.rawValue] = Double(column.width)
@@ -332,42 +335,38 @@ final class FileBrowserViewController: NSViewController {
         fitNameColumn()
     }
 
-    /// 名前の列を delta だけ広げた・狭めたとき、その右の列の幅をどう変えるか。
-    /// 広げたぶんは右の列から順に（縮められる下限まで）もらい、狭めたぶんはすぐ右の列に渡す
-    nonisolated static func widthsAfterNameResize(delta: CGFloat, rightWidths: [CGFloat], floors: [CGFloat]) -> [CGFloat] {
-        var widths = rightWidths
-        guard !widths.isEmpty, delta != 0 else { return widths }
-        if delta < 0 {
-            widths[0] += -delta
-            return widths
-        }
-        var rest = delta
-        for index in widths.indices where rest > 0 {
-            let take = min(rest, max(0, widths[index] - floors[index]))
-            widths[index] -= take
-            rest -= take
-        }
-        return widths
+    /// 名前の列を狭めたとき、すぐ右の列に渡す幅。残りを埋める幅（fillWidth）より狭くなったぶんだけを渡す。
+    /// 広げたとき・残りを埋める幅より広いままのときは渡さない（ドラッグ中に何度も呼ばれても、渡しすぎない）
+    nonisolated static func widthFreedByNarrowingName(newWidth: CGFloat, oldWidth: CGFloat, fillWidth: CGFloat) -> CGFloat {
+        guard newWidth < oldWidth else { return 0 }
+        return max(0, fillWidth - newWidth)
+    }
+
+    /// 一覧の、列を並べられる幅（inset の見た目では、行の左右に余白が付く）
+    private var listAvailableWidth: CGFloat {
+        outlineView.rect(ofColumn: 0).minX > 0
+            ? scrollView.contentView.bounds.width - outlineView.rect(ofColumn: 0).minX * 2
+            : scrollView.contentView.bounds.width
     }
 
     /// 列の幅を合わせている最中（そのあいだの幅の変化は、利用者が決めた幅として覚えない）
     private var isFittingColumns = false
 
     /// 名前の列の幅を「一覧の幅 − ほかの列の幅」にする。ほかの列は、利用者が決めた幅（なければ既定の幅）にする。
-    /// 画面が狭いときは既定の幅の列だけを縮め、利用者が決めた幅は変えない（足りなければ横にスクロールする）
+    /// 名前の列は、利用者が決めた幅より細くしない。画面が狭いときは既定の幅の列だけを縮め、
+    /// それでも足りなければ一覧を横にスクロールする（利用者が決めた幅は変えない）
     func fitNameColumn() {
         guard !isFittingColumns, let name = outlineView.tableColumn(withIdentifier: FileColumn.name.identifier) else { return }
         let visible = outlineView.tableColumns.filter { !$0.isHidden }
         let others = visible.filter { $0 !== name }
         let spacing = outlineView.intercellSpacing.width * CGFloat(visible.count)
-        // inset の見た目では、行の左右に余白が付く
-        let available = outlineView.rect(ofColumn: 0).minX > 0
-            ? scrollView.contentView.bounds.width - outlineView.rect(ofColumn: 0).minX * 2
-            : scrollView.contentView.bounds.width
+        let available = listAvailableWidth
         guard available > 0 else { return }
         isFittingColumns = true
         defer { isFittingColumns = false }
         let saved = Preferences.fileListColumnWidths
+        let nameUserWidth = saved[FileColumn.name.rawValue].map { CGFloat($0) }
+        let nameMin = max(name.minWidth, nameUserWidth ?? 0)
         let specs = others.map { column -> FittedColumn in
             let kind = FileColumn(rawValue: column.identifier.rawValue)
             let userWidth = saved[column.identifier.rawValue].map { CGFloat($0) }
@@ -375,9 +374,9 @@ final class FileBrowserViewController: NSViewController {
                                 floor: kind?.compactWidth ?? column.minWidth,
                                 isUserSized: userWidth != nil)
         }
-        let fitted = Self.fittedWidths(specs, available: available - spacing, nameMinWidth: name.minWidth)
+        let fitted = Self.fittedWidths(specs, available: available - spacing, nameMinWidth: nameMin, nameIsUserSized: nameUserWidth != nil)
         for (column, width) in zip(others, fitted) where abs(column.width - width) > 0.5 { column.width = width }
-        let width = max(name.minWidth, floor(available - others.reduce(0) { $0 + $1.width } - spacing))
+        let width = max(nameMin, floor(available - others.reduce(0) { $0 + $1.width } - spacing))
         if abs(name.width - width) > 0.5 { name.width = width }
     }
 
@@ -391,8 +390,9 @@ final class FileBrowserViewController: NSViewController {
     /// 既定の幅の列は、名前の列に一覧の半分（320 まで）を残すように縮める。
     /// 利用者が決めた幅の列は縮めない。ウィンドウやプレビューの幅を変えても決めた幅のままにし、
     /// 収まらないときは名前の列を最小の幅まで細め、それでも足りなければ一覧を横にスクロールする（Finder と同じ）
-    nonisolated static func fittedWidths(_ columns: [FittedColumn], available: CGFloat, nameMinWidth: CGFloat) -> [CGFloat] {
-        let nameFloor = min(320, max(nameMinWidth, available * 0.5))
+    nonisolated static func fittedWidths(_ columns: [FittedColumn], available: CGFloat, nameMinWidth: CGFloat, nameIsUserSized: Bool = false) -> [CGFloat] {
+        // 名前の列には一覧の半分（320 まで）を残す。利用者が名前の列の幅を決めていれば、その幅を残す
+        let nameFloor = nameIsUserSized ? nameMinWidth : max(nameMinWidth, min(320, available * 0.5))
         let userTotal = columns.filter(\.isUserSized).reduce(0) { $0 + $1.width }
         let defaultTotal = columns.filter { !$0.isUserSized }.reduce(0) { $0 + $1.width }
         let defaultScale = defaultTotal > 0 ? min(1, max(0, available - nameFloor - userTotal) / defaultTotal) : 1

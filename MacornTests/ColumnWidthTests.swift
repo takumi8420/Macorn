@@ -27,13 +27,27 @@ struct ColumnWidthTests {
         #expect(widths == [300, 64])
     }
 
-    @Test func 名前を広げたぶんは右の列から順にもらう() {
-        let widths = FileBrowserViewController.widthsAfterNameResize(delta: 60, rightWidths: [150, 140], floors: [112, 64])
-        #expect(widths == [112, 118])
+    @Test func 名前の列を広げた幅は狭い一覧でも残す() {
+        // 名前の列に 260 を残すため、既定の幅の列は縮める（利用者が決めた列はそのまま）
+        let columns = [Column(width: 200, floor: 112, isUserSized: true), Column(width: 140, floor: 64, isUserSized: false)]
+        let widths = FileBrowserViewController.fittedWidths(columns, available: 500, nameMinWidth: 260, nameIsUserSized: true)
+        #expect(widths == [200, 64])
     }
 
-    @Test func 名前を狭めたぶんはすぐ右の列に渡す() {
-        let widths = FileBrowserViewController.widthsAfterNameResize(delta: -30, rightWidths: [150, 140], floors: [112, 64])
-        #expect(widths == [180, 140])
+    @Test func 名前の列を自分で狭めたら一覧の半分を残す決まりより優先する() {
+        // 一覧 1000 で名前を 200 にしたら、既定の列を縮めて名前に半分を空けることはしない
+        let columns = [Column(width: 150, floor: 112, isUserSized: false), Column(width: 140, floor: 64, isUserSized: false)]
+        #expect(FileBrowserViewController.fittedWidths(columns, available: 600, nameMinWidth: 200, nameIsUserSized: true) == [150, 140])
+    }
+
+    @Test func 名前を広げたときは右の列に渡さない() {
+        #expect(FileBrowserViewController.widthFreedByNarrowingName(newWidth: 260, oldWidth: 120, fillWidth: 120) == 0)
+    }
+
+    @Test func 名前を残りの幅より狭めたぶんだけ右の列に渡す() {
+        // 残りを埋めていた 400 から 350 へ狭めたら、50 を右の列へ
+        #expect(FileBrowserViewController.widthFreedByNarrowingName(newWidth: 350, oldWidth: 400, fillWidth: 400) == 50)
+        // 自分で広げた 500 から 450 へ戻しただけ（残りを埋める幅 400 より広いまま）なら渡さない
+        #expect(FileBrowserViewController.widthFreedByNarrowingName(newWidth: 450, oldWidth: 500, fillWidth: 400) == 0)
     }
 }
