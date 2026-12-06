@@ -20,12 +20,11 @@ struct ColumnWidthTests {
         #expect(widths[1] == 64)
     }
 
-    @Test func 名前が最小の幅を下回るときだけ利用者の幅も縮める() {
+    @Test func 名前が最小の幅を下回っても利用者の幅は縮めない() {
+        // プレビューを広げて一覧が狭くなっても、決めた幅は保つ（足りないぶんは横にスクロールする）
         let columns = [Column(width: 300, floor: 112, isUserSized: true), Column(width: 140, floor: 64, isUserSized: false)]
-        let widths = FileBrowserViewController.fittedWidths(columns, available: 400, nameMinWidth: 120)
-        #expect(widths[1] == 64)
-        #expect(widths[0] == 216)
-        #expect(widths.reduce(0, +) + 120 <= 400)
+        let widths = FileBrowserViewController.fittedWidths(columns, available: 300, nameMinWidth: 120)
+        #expect(widths == [300, 64])
     }
 
     @Test func 名前を広げたぶんは右の列から順にもらう() {

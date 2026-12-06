@@ -662,6 +662,11 @@ enum DebugAutomation {
                 NotificationCenter.default.post(name: NSTableView.columnDidResizeNotification, object: browser.outlineView,
                                                 userInfo: ["NSTableColumn": column, "NSOldWidth": oldWidth])
             }
+        case "previewsplit":
+            // previewsplit:0.4 ― 一覧とプレビューの境目を、利用者がドラッグしたときと同じように動かす（一覧の幅の割合）
+            if let fraction = Double(argument), browser.contentSplit.arrangedSubviews.count > 1 {
+                browser.contentSplit.setPosition(browser.contentSplit.bounds.width * fraction, ofDividerAt: 0)
+            }
         case "split":
             // 操作対象の画面を分ける（right / down）
             controller.panes.split(argument == "down" ? .down : .right, focusNew: true)

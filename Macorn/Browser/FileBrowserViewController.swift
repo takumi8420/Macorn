@@ -354,7 +354,7 @@ final class FileBrowserViewController: NSViewController {
     private var isFittingColumns = false
 
     /// 名前の列の幅を「一覧の幅 − ほかの列の幅」にする。ほかの列は、利用者が決めた幅（なければ既定の幅）にする。
-    /// 画面が狭く名前の列が細くなりすぎるときだけ、ほかの列を縮めて名前が読める幅を残す
+    /// 画面が狭いときは既定の幅の列だけを縮め、利用者が決めた幅は変えない（足りなければ横にスクロールする）
     func fitNameColumn() {
         guard !isFittingColumns, let name = outlineView.tableColumn(withIdentifier: FileColumn.name.identifier) else { return }
         let visible = outlineView.tableColumns.filter { !$0.isHidden }
@@ -389,23 +389,16 @@ final class FileBrowserViewController: NSViewController {
 
     /// 名前以外の列の幅を決める（available は列の間隔を除いた一覧の幅）。
     /// 既定の幅の列は、名前の列に一覧の半分（320 まで）を残すように縮める。
-    /// 利用者が決めた幅の列は、名前の列が最小の幅を下回るときだけ縮める（ウィンドウの幅を変えても勝手に戻さない）
+    /// 利用者が決めた幅の列は縮めない。ウィンドウやプレビューの幅を変えても決めた幅のままにし、
+    /// 収まらないときは名前の列を最小の幅まで細め、それでも足りなければ一覧を横にスクロールする（Finder と同じ）
     nonisolated static func fittedWidths(_ columns: [FittedColumn], available: CGFloat, nameMinWidth: CGFloat) -> [CGFloat] {
         let nameFloor = min(320, max(nameMinWidth, available * 0.5))
         let userTotal = columns.filter(\.isUserSized).reduce(0) { $0 + $1.width }
         let defaultTotal = columns.filter { !$0.isUserSized }.reduce(0) { $0 + $1.width }
         let defaultScale = defaultTotal > 0 ? min(1, max(0, available - nameFloor - userTotal) / defaultTotal) : 1
-        var widths = columns.map { column in
+        return columns.map { column in
             column.isUserSized ? column.width : max(column.floor, min(column.width, (column.width * defaultScale).rounded(.down)))
         }
-        let fittedDefaults = zip(columns, widths).filter { !$0.0.isUserSized }.reduce(0) { $0 + $1.1 }
-        if userTotal > 0, userTotal + fittedDefaults > available - nameMinWidth {
-            let userScale = max(0, available - nameMinWidth - fittedDefaults) / userTotal
-            widths = zip(columns, widths).map { column, width in
-                column.isUserSized ? max(column.floor, (column.width * userScale).rounded(.down)) : width
-            }
-        }
-        return widths
     }
 
     private var pathBarActions: PathBarActions {
