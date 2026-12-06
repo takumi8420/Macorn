@@ -50,4 +50,11 @@ struct ColumnWidthTests {
         // 自分で広げた 500 から 450 へ戻しただけ（残りを埋める幅 400 より広いまま）なら渡さない
         #expect(FileBrowserViewController.widthFreedByNarrowingName(newWidth: 450, oldWidth: 500, fillWidth: 400) == 0)
     }
+
+    @Test func 名前の列は既定の幅を保つ() {
+        // 幅を決めていなければ既定の 320、決めていればその幅（最小の 120 より細くはしない）
+        #expect(FileBrowserViewController.nameKeepWidth(userWidth: nil, minWidth: 120) == 320)
+        #expect(FileBrowserViewController.nameKeepWidth(userWidth: 200, minWidth: 120) == 200)
+        #expect(FileBrowserViewController.nameKeepWidth(userWidth: 80, minWidth: 120) == 120)
+    }
 }

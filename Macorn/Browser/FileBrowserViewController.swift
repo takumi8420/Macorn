@@ -353,8 +353,8 @@ final class FileBrowserViewController: NSViewController {
     private var isFittingColumns = false
 
     /// 名前の列の幅を「一覧の幅 − ほかの列の幅」にする。ほかの列は、利用者が決めた幅（なければ既定の幅）にする。
-    /// 名前の列は、利用者が決めた幅より細くしない。画面が狭いときは既定の幅の列だけを縮め、
-    /// それでも足りなければ一覧を横にスクロールする（利用者が決めた幅は変えない）
+    /// 名前の列は、一覧の幅に合わせて縮めない（利用者が決めた幅、なければ既定の 320 を保つ）。
+    /// 一覧が狭いときは既定の幅の列だけを縮め、それでも足りなければ一覧を横にスクロールする（Finder と同じ）
     func fitNameColumn() {
         guard !isFittingColumns, let name = outlineView.tableColumn(withIdentifier: FileColumn.name.identifier) else { return }
         let visible = outlineView.tableColumns.filter { !$0.isHidden }
@@ -365,8 +365,8 @@ final class FileBrowserViewController: NSViewController {
         isFittingColumns = true
         defer { isFittingColumns = false }
         let saved = Preferences.fileListColumnWidths
-        let nameUserWidth = saved[FileColumn.name.rawValue].map { CGFloat($0) }
-        let nameMin = max(name.minWidth, nameUserWidth ?? 0)
+        let nameMin = Self.nameKeepWidth(userWidth: saved[FileColumn.name.rawValue].map { CGFloat($0) }, minWidth: name.minWidth,
+                                         defaultWidth: FileColumn.name.defaultWidth)
         let specs = others.map { column -> FittedColumn in
             let kind = FileColumn(rawValue: column.identifier.rawValue)
             let userWidth = saved[column.identifier.rawValue].map { CGFloat($0) }
@@ -374,10 +374,16 @@ final class FileBrowserViewController: NSViewController {
                                 floor: kind?.compactWidth ?? column.minWidth,
                                 isUserSized: userWidth != nil)
         }
-        let fitted = Self.fittedWidths(specs, available: available - spacing, nameMinWidth: nameMin, nameIsUserSized: nameUserWidth != nil)
+        let fitted = Self.fittedWidths(specs, available: available - spacing, nameMinWidth: nameMin, nameIsUserSized: true)
         for (column, width) in zip(others, fitted) where abs(column.width - width) > 0.5 { column.width = width }
         let width = max(nameMin, floor(available - others.reduce(0) { $0 + $1.width } - spacing))
         if abs(name.width - width) > 0.5 { name.width = width }
+    }
+
+    /// 名前の列が保つ幅。利用者が決めた幅があればその幅、なければ既定の幅（320）。最小の幅より細くはしない。
+    /// 一覧が狭くなっても名前の列は縮めず、収まらない列は横にスクロールして見る
+    nonisolated static func nameKeepWidth(userWidth: CGFloat?, minWidth: CGFloat, defaultWidth: CGFloat = 320) -> CGFloat {
+        max(minWidth, userWidth ?? defaultWidth)
     }
 
     struct FittedColumn {
